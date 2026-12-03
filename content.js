@@ -10,6 +10,8 @@
   var acct = (location.pathname.match(/\/u\/(\d+)/) || [0, '0'])[1];
   var KEY = 'smtTracked_' + acct;
   var SCHEMA = '5';
+  var UID = '';
+  try { chrome.storage.local.get('smtUid', function (d) { UID = (d && d.smtUid) || ''; }); } catch (e) {}
   try {
     if (localStorage.getItem('smtSchema') !== SCHEMA) {
       Object.keys(localStorage).forEach(function (k) { if (k.indexOf('smtTracked_') === 0) localStorage.removeItem(k); });
@@ -73,7 +75,7 @@
     if (body.dataset.smtTracked === '1') return;
 
     // Swap placeholder to real tracking URL at send time
-    pixel.src = BASE + '/pixel/' + id + '.png?t=' + Date.now();
+    pixel.src = BASE + '/pixel/' + id + '.png?u=' + UID + '&t=' + Date.now();
     pixel.removeAttribute('data-smt-pending');
     body.dataset.smtTracked = '1';
 
@@ -140,7 +142,7 @@
           if (isSelf) return;
           var item = db.find(function (x) { return x.id === o.id; });
           if (item) {
-            if (item.ts && o.time < item.ts + 90000) return;
+            if (item.ts && o.time < item.ts + 10000) return;
             if (!item.opened) { item.opened = true; updated = true; }
           } else {
             db.unshift({ id: o.id, subject: o.subject || '', to: '', ts: o.time, opened: true });

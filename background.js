@@ -53,7 +53,7 @@
                 var list = d.tracked || [];
                 realOpens.forEach(function (o) {
                   var item = list.find(function (x) { return x.id === o.id; });
-                  if (item && !(item.ts && o.time < item.ts + 90000)) item.opened = true;
+                  if (item && !(item.ts && o.time < item.ts + 10000)) item.opened = true;
                 });
                 chrome.storage.local.set({ tracked: list });
               });
@@ -64,6 +64,41 @@
     });
   }
 
+  // ---- Self-open blocking (like Mailtrack's pixel interceptor) ----
+  function getUid(cb) {
+    chrome.storage.local.get('smtUid', function (d) {
+      if (d && d.smtUid) return cb(d.smtUid);
+      var id = crypto.randomUUID().replace(/-/g, '').slice(0, 16);
+      chrome.storage.local.set({ smtUid: id }, function () { cb(id); });
+    });
+  }
+
+  function updateRules() {
+    getUid(function (uid) {
+      chrome.tabs.query({ url: 'https://mail.google.com/*' }, function (tabs) {
+        var tabIds = tabs.map(function (t) { return t.id; });
+        var rules = [];
+        if (tabIds.length) {
+          var px = '\\/pixel\\/[0-9a-fA-F]+\\.png.*[?&]u=' + uid + '(?:$|&)';
+          rules.push({ id: 2, priority: 1, action: { type: 'block' },
+            condition: { regexFilter: '.*' + px, resourceTypes: ['image'], tabIds: tabIds } });
+          rules.push({ id: 1, priority: 2,
+            action: { type: 'redirect', redirect: { regexSubstitution: '\\1' } },
+            condition: { regexFilter: '.*(?:meips|proxy).*#(.*' + px + '.*)', resourceTypes: ['image'], tabIds: tabIds } });
+        }
+        chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [1, 2], addRules: rules }, function () {
+          if (chrome.runtime.lastError) console.warn('SMT rules:', chrome.runtime.lastError.message);
+        });
+      });
+    });
+  }
+  chrome.runtime.onInstalled.addListener(updateRules);
+  chrome.runtime.onStartup.addListener(updateRules);
+  chrome.tabs.onUpdated.addListener(function (id, info, tab) {
+    if (tab && tab.url && tab.url.indexOf('https://mail.google.com') === 0) updateRules();
+  });
+  chrome.tabs.onRemoved.addListener(updateRules);
+  updateRules();
   chrome.notifications.onClicked.addListener(function (id) {
     chrome.action.openPopup && chrome.action.openPopup();
     chrome.notifications.clear(id);
