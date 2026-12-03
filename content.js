@@ -1,0 +1,270 @@
+/* Sardarit Mail Tracker - Content Script (MV3) */
+(function () {
+  if (window.__smtInitialized) return;
+  window.__smtInitialized = true;
+  var GEN = (window.__smtGen = (window.__smtGen || 0) + 1);
+  function alive() { return window.__smtGen === GEN; }
+
+  var BASE = 'https://smt.srv2197079.hstgr.cloud';
+  var TOKEN = '_6SJQQz2Bbufdc8dTkoUGur-ilBnrcEKA45ESBukYv0';
+  var acct = (location.pathname.match(/\/u\/(\d+)/) || [0, '0'])[1];
+  var KEY = 'smtTracked_' + acct;
+  var SCHEMA = '5';
+  try {
+    if (localStorage.getItem('smtSchema') !== SCHEMA) {
+      Object.keys(localStorage).forEach(function (k) { if (k.indexOf('smtTracked_') === 0) localStorage.removeItem(k); });
+      localStorage.setItem('smtSchema', SCHEMA);
+    }
+  } catch (e) {}
+
+  function loadDB() {
+    try { return JSON.parse(localStorage.getItem(KEY) || '[]') || []; } catch (e) { return []; }
+  }
+  function saveDB(db) {
+    try { localStorage.setItem(KEY, JSON.stringify(db.slice(0, 500))); } catch (e) {}
+  }
+  function getSince() { return Number(localStorage.getItem(KEY + '_since') || 0); }
+  function setSince(v) { try { localStorage.setItem(KEY + '_since', String(v)); } catch (e) {} }
+
+  function newId() {
+    try { return crypto.randomUUID().replace(/-/g, ''); }
+    catch (e) { return Date.now().toString(36) + Math.random().toString(36).slice(2, 12); }
+  }
+  function norm(s) { return (s || '').replace(/\s+/g, ' ').trim().toLowerCase(); }
+
+  function register(rec) {
+    try {
+      fetch(BASE + '/api/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-smt-token': TOKEN },
+        body: JSON.stringify(rec), mode: 'cors', keepalive: true
+      }).catch(function () {});
+    } catch (e) {}
+  }
+
+  var BLANK_PIXEL = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
+  function ensureComposePixel(body) {
+    var pixel = body.querySelector('img[data-smt-pending="1"]');
+    if (pixel) return pixel;
+    var id = newId();
+    pixel = document.createElement('img');
+    pixel.src = BLANK_PIXEL;
+    pixel.width = 1; pixel.height = 1; pixel.alt = '';
+    pixel.style.cssText = 'width:1px!important;height:1px!important;border:0!important;opacity:0!important;display:inline!important;max-width:1px!important;max-height:1px!important;';
+    pixel.setAttribute('data-smt-pending', '1');
+    pixel.setAttribute('data-smt-id', id);
+    body.appendChild(document.createElement('br'));
+    body.appendChild(pixel);
+    return pixel;
+  }
+
+  function trackCurrentCompose() {
+    var bodies = Array.prototype.slice.call(document.querySelectorAll('div[contenteditable="true"][role="textbox"]'));
+    var body = null;
+    for (var i = 0; i < bodies.length; i++) {
+      if (bodies[i].offsetParent !== null) { body = bodies[i]; break; }
+    }
+    if (!body) return;
+
+    var pixel = body.querySelector('img[data-smt-id]') || ensureComposePixel(body);
+    var id = pixel.getAttribute('data-smt-id');
+    if (!id) return;
+    if (body.dataset.smtTracked === '1') return;
+
+    // Swap placeholder to real tracking URL at send time
+    pixel.src = BASE + '/pixel/' + id + '.png?t=' + Date.now();
+    pixel.removeAttribute('data-smt-pending');
+    body.dataset.smtTracked = '1';
+
+    var subjectInput = document.querySelector('input[name="subjectbox"]') || document.querySelector('input[aria-label="Subject"]');
+    var subject = subjectInput ? (subjectInput.value || '') : '';
+    if (!subject) { var dlg = body.closest('[role="dialog"]'); var si = dlg && dlg.querySelector('input[name="subjectbox"]'); if (si) subject = si.value || ''; }
+    var snippet = norm((body.innerText || '').slice(0, 120));
+    var rec = { id: id, subject: subject, to: '', ts: Date.now(), opened: false, snippet: snippet };
+    var db = loadDB();
+    if (!db.find(function (x) { return x.id === id; })) {
+      db.unshift(rec);
+      saveDB(db);
+      register(rec);
+    }
+
+    [1500, 4000, 8000, 15000].forEach(function (ms) { setTimeout(scanRows, ms); });
+  }
+
+  // Pre-insert placeholder when compose opens (no network request)
+  function prepareComposePlaceholders() {
+    var bodies = Array.prototype.slice.call(document.querySelectorAll('div[contenteditable="true"][role="textbox"]'));
+    for (var i = 0; i < bodies.length; i++) {
+      var body = bodies[i];
+      if (body.offsetParent !== null && body.dataset.smtTracked !== '1') ensureComposePixel(body);
+    }
+  }
+  setInterval(prepareComposePlaceholders, 1500);
+
+  document.addEventListener('mousedown', function (ev) {
+    var el = ev.target;
+    if (!el || !el.closest) return;
+    var btn = el.closest('[role="button"], [data-tooltip], button');
+    if (!btn) return;
+    var label = (btn.getAttribute('aria-label') || '') + ' ' + (btn.getAttribute('data-tooltip') || '') + ' ' + (btn.textContent || '');
+    if (/\bsend\b/i.test(label) && !/send later|schedule/i.test(label)) {
+      trackCurrentCompose();
+    }
+  }, true);
+
+  document.addEventListener('keydown', function (ev) {
+    if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') trackCurrentCompose();
+  }, true);
+
+  function pollOpens() {
+    var since = getSince();
+    fetch(BASE + '/api/opens?since=' + since, {
+      headers: { 'x-smt-token': TOKEN }, cache: 'no-store'
+    })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (data) {
+        if (!data) return;
+        var opens = data.opens || [];
+        if (!opens.length) return;
+        var db = loadDB();
+        var updated = false;
+        var newest = since;
+        opens.forEach(function (o) {
+          if (o.time > newest) newest = o.time;
+          // Ignore self-opens: local app browsers and direct browser loads (not mail proxies)
+          var ua = String(o.ua || '');
+          var isMailProxy = /GoogleImageProxy|YahooMailProxy|Microsoft Outlook|Thunderbird|Zimbra/i.test(ua);
+          var isDirectBrowser = /Mozilla\//i.test(ua) && !isMailProxy;
+          var isSelf = /OpenCode|Electron/i.test(ua) || isDirectBrowser;
+          if (isSelf) return;
+          var item = db.find(function (x) { return x.id === o.id; });
+          if (item) {
+            if (item.ts && o.time < item.ts + 90000) return;
+            if (!item.opened) { item.opened = true; updated = true; }
+          } else {
+            db.unshift({ id: o.id, subject: o.subject || '', to: '', ts: o.time, opened: true });
+            updated = true;
+          }
+        });
+        setSince(newest);
+        if (updated) { saveDB(db); scanRows(); }
+      })
+      .catch(function () {});
+  }
+
+  setInterval(function(){ if(alive()) pollOpens(); }, 2500);
+  pollOpens();
+
+  function createBadge(t) {
+    var b = document.createElement('span');
+    b.className = 'smt-check smt-check-wrap';
+    b.title = t.opened ? 'Opened by recipient (Sardarit Mail Tracker)' : 'Sent - not opened yet';
+    var green = '#188038', gray = '#9aa0a6';
+    var svgNS = 'http://www.w3.org/2000/svg';
+    var svg = document.createElementNS(svgNS, 'svg');
+    if (t.opened) {
+      svg.setAttribute('viewBox', '0 0 30 24');
+      svg.setAttribute('width', '20'); svg.setAttribute('height', '14');
+      var p1 = document.createElementNS(svgNS, 'path'); p1.setAttribute('fill', green);
+      p1.setAttribute('d', 'M7.5 16.2 3.3 12l-1.4 1.4L7.5 19 19 7l-1.4-1.4z');
+      var p2 = document.createElementNS(svgNS, 'path'); p2.setAttribute('fill', green);
+      p2.setAttribute('d', 'M17.5 16.2 13.3 12l-1.4 1.4 4.6 4.6L23 7l-1.4-1.4z');
+      svg.appendChild(p1); svg.appendChild(p2);
+    } else {
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('width', '14'); svg.setAttribute('height', '14');
+      var p = document.createElementNS(svgNS, 'path'); p.setAttribute('fill', gray);
+      p.setAttribute('d', 'M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z');
+      svg.appendChild(p);
+    }
+    b.appendChild(svg);
+    b.style.cssText = 'position:absolute;left:2px;top:50%;transform:translateY(-50%);z-index:3;display:inline-flex;align-items:center;pointer-events:auto;';
+    return b;
+  }
+
+  function scanRows() {
+    var db = loadDB();
+    if (!db.length) return;
+    var bySubject = {};
+    var noSubject = [];
+    db.forEach(function (t) {
+      if (t.subject) bySubject[norm(t.subject)] = t;
+      else noSubject.push(t);
+    });
+
+    var used = {};
+    var rows = document.querySelectorAll('.zA');
+    Array.prototype.forEach.call(rows, function (row) {
+      var existing = row.querySelector('.smt-check');
+      var snippetEl = row.querySelector('.y6, .y2');
+      var subjectEl = row.querySelector('.bqe, .bog');
+      var subjText = norm(subjectEl ? subjectEl.textContent : '');
+      var snipText = norm(snippetEl ? snippetEl.textContent : '');
+      var keyText = subjText + ' ' + snipText;
+
+      var matched = null;
+      for (var subjKey in bySubject) {
+        if (subjKey && keyText.indexOf(subjKey) !== -1) { matched = bySubject[subjKey]; break; }
+      }
+
+            // Fallback: match by body snippet (works even if subject capture was wrong/empty)
+      if (!matched && snipText.length >= 6) {
+        for (var k = 0; k < db.length; k++) {
+          var r = db[k];
+          if (used[r.id] || !r.snippet || r.snippet.length < 6) continue;
+          var head = r.snippet.slice(0, 30);
+          if (snipText.indexOf(head) !== -1 || (snipText.length >= 12 && head.indexOf(snipText.slice(0, 30)) === 0)) { matched = r; break; }
+        }
+      }
+
+            // Empty-subject tracked mails: Gmail shows "(no subject)"
+      if (!matched && noSubject.length && (subjText === '(no subject)' || subjText === '')) {
+        for (var i = 0; i < noSubject.length; i++) {
+          var t = noSubject[i];
+          if (used[t.id]) continue;
+          if (t.snippet && snipText && (snipText.indexOf(t.snippet.slice(0, 30)) !== -1 || t.snippet.indexOf(snipText.slice(0, 30)) !== -1)) {
+            matched = t; break;
+          }
+        }
+      }
+
+      if (!matched) return;
+      used[matched.id] = true;
+
+      // Update existing badge if state changed
+      if (existing) {
+        var wantGreen = matched.opened;
+        var isGreen = existing.title.indexOf('Opened') !== -1;
+        if (wantGreen !== isGreen) existing.remove();
+        else return;
+      }
+
+      var cell = row.querySelector('.yX, .xY.a4W');
+      if (!cell) return;
+      cell.style.position = 'relative';
+      cell.style.paddingLeft = '22px';
+      cell.insertBefore(createBadge(matched), cell.firstChild);
+    });
+  }
+
+  var mo = new MutationObserver(function () {
+    clearTimeout(window.__smtTimer);
+    window.__smtTimer = setTimeout(scanRows, 350);
+  });
+  mo.observe(document.documentElement, { childList: true, subtree: true });
+  setInterval(function(){ if(alive()) scanRows(); }, 2000);
+  scanRows();
+
+  try {
+    chrome.runtime.onMessage.addListener(function (msg) {
+      if (msg && msg.type === 'SMT_CLEAR_CACHE') {
+        try {
+          Object.keys(localStorage).forEach(function (k) { if (k.indexOf('smtTracked_') === 0) localStorage.removeItem(k); });
+        } catch (e) {}
+        location.reload();
+      }
+    });
+  } catch (e) {}
+})();
+

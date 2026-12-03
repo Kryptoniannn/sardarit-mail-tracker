@@ -1,0 +1,132 @@
+(function () {
+  var BASE = 'https://smt.srv2197079.hstgr.cloud';
+  var TOKEN = '_6SJQQz2Bbufdc8dTkoUGur-ilBnrcEKA45ESBukYv0';
+  var filter = 'all', data = { sent: [], opens: [] };
+  var $ = function (id) { return document.getElementById(id); };
+  var PROXY = /GoogleImageProxy|YahooMailProxy|Microsoft Outlook|Thunderbird|Zimbra/i;
+
+  try { chrome.action.setBadgeText({ text: '' }); } catch (e) {}
+  try { $('ver').textContent = 'v' + chrome.runtime.getManifest().version; } catch (e) {}
+
+  function ago(ts) {
+    var d = Math.max(0, Date.now() - ts), m = Math.floor(d / 60000);
+    if (m < 1) return 'just now';
+    if (m < 60) return m + ' min ago';
+    var h = Math.floor(m / 60);
+    if (h < 24) return h + ' hr ago';
+    return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  }
+  function clock(ts) { return new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }
+
+  function build() {
+    var real = {};
+    (data.opens || []).forEach(function (o) {
+      var ua = String(o.ua || '');
+      if (!PROXY.test(ua)) return;
+      var s = (data.sent || []).find(function (x) { return x.id === o.id; });
+      if (s && s.ts && o.time < s.ts + 90000) return;
+      (real[o.id] = real[o.id] || []).push(o.time);
+    });
+    return (data.sent || []).map(function (s) {
+      var t = real[s.id] || [];
+      return { id: s.id, subject: s.subject, ts: s.ts, opens: t.length, last: t.length ? Math.max.apply(null, t) : 0 };
+    });
+  }
+
+  var TICK1 = '<svg viewBox="0 0 24 24"><path fill="#9aa0a6" d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg>';
+  var TICK2 = '<svg viewBox="0 0 30 24"><path fill="#16d3a0" d="M7.5 16.2 3.3 12l-1.4 1.4L7.5 19 19 7l-1.4-1.4z"/><path fill="#16d3a0" d="M17.5 16.2 13.3 12l-1.4 1.4 4.6 4.6L23 7l-1.4-1.4z"/></svg>';
+
+  function render() {
+    var rows = build();
+    var opened = rows.filter(function (r) { return r.opens > 0; }).length;
+    $('nSent').textContent = rows.length;
+    $('nOpen').textContent = opened;
+    $('nRate').textContent = rows.length ? Math.round(opened * 100 / rows.length) + '%' : '0%';
+    var view = rows.filter(function (r) {
+      return filter === 'all' || (filter === 'opened' ? r.opens > 0 : r.opens === 0);
+    });
+    var list = $('list');
+    if (!view.length) {
+      list.innerHTML = '<div class="empty">' + (rows.length ? 'Nothing here yet.' : 'No tracked emails yet.<br>Send an email from Gmail!') + '</div>';
+      return;
+    }
+    list.innerHTML = '';
+    view.slice(0, 50).forEach(function (r) {
+      var row = document.createElement('div'); row.className = 'row';
+      var tick = document.createElement('div'); tick.className = 'tick' + (r.opens ? ' op' : '');
+      tick.innerHTML = r.opens ? TICK2 : TICK1;
+      var info = document.createElement('div'); info.className = 'info';
+      var subj = document.createElement('div'); subj.className = 'subj';
+      subj.textContent = r.subject || '(no subject)'; subj.title = subj.textContent;
+      var meta = document.createElement('div'); meta.className = 'meta';
+      meta.innerHTML = r.opens
+        ? '<span class="g">Opened ' + ago(r.last) + '</span> · sent ' + clock(r.ts)
+        : 'Sent ' + ago(r.ts) + ' · not opened';
+      info.appendChild(subj); info.appendChild(meta);
+      row.appendChild(tick); row.appendChild(info);
+      if (r.opens) { var c = document.createElement('span'); c.className = 'cnt'; c.textContent = r.opens + '×'; row.appendChild(c); }
+      list.appendChild(row);
+    });
+  }
+
+  function load() {
+    fetch(BASE + '/api/list', { headers: { 'x-smt-token': TOKEN }, cache: 'no-store' })
+      .then(function (r) { if (!r.ok) throw 0; return r.json(); })
+      .then(function (j) {
+        data = j;
+        $('conn').className = 'conn ok';
+        $('connTxt').textContent = 'Live · connected to VPS';
+        $('sync').textContent = 'synced ' + clock(Date.now());
+        render();
+      })
+      .catch(function () {
+        $('conn').className = 'conn bad';
+        $('connTxt').textContent = 'Server unreachable';
+      });
+  }
+
+  Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (b) {
+    b.addEventListener('click', function () {
+      filter = b.getAttribute('data-f');
+      Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (x) { x.classList.toggle('active', x === b); });
+      render();
+    });
+  });
+  $('refresh').addEventListener('click', load);
+  $('goGmail').addEventListener('click', function () {
+    chrome.tabs.query({ url: 'https://mail.google.com/*' }, function (tabs) {
+      if (tabs && tabs.length) { chrome.tabs.update(tabs[0].id, { active: true }); chrome.windows.update(tabs[0].windowId, { focused: true }); }
+      else chrome.tabs.create({ url: 'https://mail.google.com/mail/u/0/#sent' });
+      window.close();
+    });
+  });
+  $('clearCache').addEventListener('click', function () {
+    var msg = $('clearMsg'); msg.textContent = 'Clearing…';
+    chrome.storage.local.set({ tracked: [], lastCheck: 0 }, function () {
+      chrome.tabs.query({ url: 'https://mail.google.com/*' }, function (tabs) {
+        (tabs || []).forEach(function (t) { try { chrome.tabs.sendMessage(t.id, { type: 'SMT_CLEAR_CACHE' }); } catch (e) {} });
+        msg.textContent = 'Cache cleared. Gmail tabs will refresh.';
+      });
+    });
+  });
+
+  function cmpVer(a,b){ var pa=String(a||'').split('.').map(Number), pb=String(b||'').split('.').map(Number); for(var i=0;i<Math.max(pa.length,pb.length);i++){ var x=pa[i]||0,y=pb[i]||0; if(x>y) return 1; if(x<y) return -1; } return 0; }
+  $('checkUpdate').addEventListener('click', function () {
+    var msg = $('updateMsg'); msg.textContent = 'Checking update…';
+    var local = chrome.runtime.getManifest().version;
+    fetch('https://raw.githubusercontent.com/Kryptoniannn/sardarit-mail-tracker/main/manifest.json', { cache: 'no-store' })
+      .then(function (r) { if (!r.ok) throw 0; return r.json(); })
+      .then(function (remote) {
+        var rv = remote.version || '0.0.0';
+        if (cmpVer(rv, local) > 0) {
+          msg.innerHTML = 'Update available: v' + rv + ' (current v' + local + '). Run UPDATE_EXTENSION.cmd in extension folder, then reload extension.';
+        } else {
+          msg.textContent = 'Up to date (v' + local + ').';
+        }
+      })
+      .catch(function () { msg.textContent = 'Could not check update (GitHub unreachable).'; });
+  });
+
+  load();
+  setInterval(load, 5000);
+})();

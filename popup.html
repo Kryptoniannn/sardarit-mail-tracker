@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sardarit Mail Tracker</title>
+<link rel="stylesheet" href="popup.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg class="logo" viewBox="0 0 24 24" width="22" height="22"><rect width="24" height="24" rx="6" fill="#16d3a0"/><path fill="#0b1f1a" d="M7.5 16.2 4.3 13l-1 1L7.5 18.2 14 11.7l-1-1zM13.5 16.2 10.3 13l-1 1 4.2 4.2L21 10.7l-1-1z" transform="translate(1 -2)"/></svg>
+    <span class="name"><b>Sardarit</b> Mail Tracker</span>
+  </div>
+  <span class="ver" id="ver">v1.0.4</span>
+</header>
+
+<div class="conn" id="conn"><span class="dot"></span><span id="connTxt">Connecting…</span><span class="sync" id="sync"></span></div>
+
+<section class="stats">
+  <div class="card"><div class="num" id="nSent">0</div><div class="lbl">Sent</div></div>
+  <div class="card"><div class="num green" id="nOpen">0</div><div class="lbl">Opened</div></div>
+  <div class="card"><div class="num" id="nRate">0%</div><div class="lbl">Open rate</div></div>
+</section>
+
+<nav class="tabs">
+  <button class="tab active" data-f="all">All</button>
+  <button class="tab" data-f="opened">Opened</button>
+  <button class="tab" data-f="unopened">Not opened</button>
+</nav>
+
+<section class="list" id="list"><div class="empty">Loading…</div></section>
+
+<footer class="menu">
+  <button class="mi" id="goGmail"><svg viewBox="0 0 24 24"><path d="M20 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 4-8 5-8-5V6l8 5 8-5z"/></svg>Open Gmail</button>
+  <button class="mi" id="refresh"><svg viewBox="0 0 24 24"><path d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4z"/></svg>Refresh now</button>
+  <button class="mi" id="clearCache"><svg viewBox="0 0 24 24"><path d="M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6zM19 4h-3.5l-1-1h-5l-1 1H5v2h14z"/></svg>Reset local tracking cache</button>
+  <button class="mi" id="checkUpdate"><svg viewBox="0 0 24 24"><path d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6a6 6 0 0 1-6 6 6 6 0 0 1-5.65-4H4.26A8 8 0 0 0 12 20a8 8 0 0 0 0-16z"/></svg>Check for updates</button>
+  <div id="clearMsg" class="msg"></div>
+  <div id="updateMsg" class="msg"></div>
+</footer>
+<script src="popup.js"></script>
+</body>
+</html>
