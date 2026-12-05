@@ -32,3 +32,13 @@ button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}
 .mi{display:flex;align-items:center;gap:12px;width:100%;padding:9px 8px;border-radius:8px;text-align:left;color:#e8eaed}
 .mi:hover{background:#282b30}.mi svg{width:18px;height:18px;fill:#9aa0a6}
 .msg{font-size:11px;color:#8a9097;padding:2px 8px;min-height:14px}
+.auth{padding:12px 14px;border-bottom:1px solid #2e3136;background:#1a1c1f}
+.auth-title{font-size:13px;color:#fff;font-weight:600;margin-bottom:4px}
+.auth-sub{font-size:11px;color:#9aa0a6;margin-bottom:10px}
+.gbtn{display:flex;align-items:center;gap:10px;width:100%;justify-content:center;padding:10px 12px;border-radius:8px;background:#fff;color:#3c4043;font-weight:600;border:1px solid #dadce0}
+.gbtn:hover{background:#f7f8f8}
+.auth-in{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.who-email{font-size:12px;color:#e8eaed;word-break:break-all}
+.who-sub{font-size:11px;color:#16d3a0;margin-top:2px}
+.linkbtn{font-size:12px;color:#9aa0a6;padding:6px 8px;border-radius:6px;white-space:nowrap}
+.linkbtn:hover{background:#282b30;color:#fff}

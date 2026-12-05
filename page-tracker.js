@@ -1,10 +1,9 @@
-/* Sardarit Mail Tracker - page-world fallback used for live tests.
- * Self-contained: talks directly to the tracker API, stores state per Gmail
- * account in localStorage, and paints the double-tick marks in Gmail rows. */
+/* Sardarit Mail Tracker - page-world fallback (per-user). */
 (function () {
   if (window.__smtPageTracker) return 'already:' + window.__smtPageTracker;
   var BASE = 'https://smt.srv2197079.hstgr.cloud';
-  var TOKEN = '_6SJQQz2Bbufdc8dTkoUGur-ilBnrcEKA45ESBukYv0';
+  var TOKEN = localStorage.getItem('smtPbToken') || '';
+  if (!TOKEN) return 'not-signed-in';
   var acct = (location.pathname.match(/\/u\/(\d+)/) || [0, '0'])[1];
   var KEY = 'smtPageTracked_' + acct;
   var db = [];
@@ -22,7 +21,7 @@
     try {
       fetch(BASE + '/api/send', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-smt-token': TOKEN },
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + TOKEN },
         body: JSON.stringify(rec), mode: 'cors', keepalive: true
       }).catch(function () {});
     } catch (e) {}
@@ -69,7 +68,7 @@
   }, true);
 
   function poll() {
-    fetch(BASE + '/api/opens?since=' + since, { headers: { 'x-smt-token': TOKEN } })
+    fetch(BASE + '/api/opens?since=' + since, { headers: { 'Authorization': 'Bearer ' + TOKEN } })
       .then(function (r) { return r.json(); })
       .then(function (data) {
         var opens = data.opens || [];

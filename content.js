@@ -1,4 +1,4 @@
-/* Sardarit Mail Tracker - Content Script (MV3) */
+/* Sardarit Mail Tracker - Content Script (MV3, per-user) */
 (function () {
   if (window.__smtInitialized) return;
   window.__smtInitialized = true;
@@ -6,18 +6,35 @@
   function alive() { return window.__smtGen === GEN; }
 
   var BASE = 'https://smt.srv2197079.hstgr.cloud';
-  var TOKEN = '_6SJQQz2Bbufdc8dTkoUGur-ilBnrcEKA45ESBukYv0';
+  var AUTH_TOKEN = '';
   var acct = (location.pathname.match(/\/u\/(\d+)/) || [0, '0'])[1];
   var KEY = 'smtTracked_' + acct;
-  var SCHEMA = '5';
+  var SCHEMA = '6';
   var UID = '';
-  try { chrome.storage.local.get('smtUid', function (d) { UID = (d && d.smtUid) || ''; }); } catch (e) {}
+  function syncToken(v) {
+    AUTH_TOKEN = v || '';
+    try { if (AUTH_TOKEN) localStorage.setItem('smtPbToken', AUTH_TOKEN); else localStorage.removeItem('smtPbToken'); } catch (e) {}
+  }
+  try { chrome.storage.local.get(['smtUid','pbToken'], function (d) { UID = (d && d.smtUid) || ''; syncToken((d && d.pbToken) || ''); }); } catch (e) {}
+  try {
+    chrome.storage.onChanged.addListener(function (changes, area) {
+      if (area !== 'local') return;
+      if (changes.pbToken) syncToken(changes.pbToken.newValue || '');
+    });
+  } catch (e) {}
   try {
     if (localStorage.getItem('smtSchema') !== SCHEMA) {
       Object.keys(localStorage).forEach(function (k) { if (k.indexOf('smtTracked_') === 0) localStorage.removeItem(k); });
       localStorage.setItem('smtSchema', SCHEMA);
     }
   } catch (e) {}
+
+  function authHeaders(extra) {
+    var h = Object.assign({}, extra || {});
+    if (AUTH_TOKEN) h['Authorization'] = 'Bearer ' + AUTH_TOKEN;
+    return h;
+  }
+  function isLoggedIn() { return !!AUTH_TOKEN; }
 
   function loadDB() {
     try { return JSON.parse(localStorage.getItem(KEY) || '[]') || []; } catch (e) { return []; }
@@ -35,10 +52,11 @@
   function norm(s) { return (s || '').replace(/\s+/g, ' ').trim().toLowerCase(); }
 
   function register(rec) {
+    if (!isLoggedIn()) return;
     try {
       fetch(BASE + '/api/send', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-smt-token': TOKEN },
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(rec), mode: 'cors', keepalive: true
       }).catch(function () {});
     } catch (e) {}
@@ -62,6 +80,7 @@
   }
 
   function trackCurrentCompose() {
+    if (!isLoggedIn()) return; // don't track until signed in
     var bodies = Array.prototype.slice.call(document.querySelectorAll('div[contenteditable="true"][role="textbox"]'));
     var body = null;
     for (var i = 0; i < bodies.length; i++) {
@@ -74,7 +93,6 @@
     if (!id) return;
     if (body.dataset.smtTracked === '1') return;
 
-    // Swap placeholder to real tracking URL at send time
     pixel.src = BASE + '/pixel/' + id + '.png?u=' + UID + '&t=' + Date.now();
     pixel.removeAttribute('data-smt-pending');
     body.dataset.smtTracked = '1';
@@ -94,8 +112,8 @@
     [1500, 4000, 8000, 15000].forEach(function (ms) { setTimeout(scanRows, ms); });
   }
 
-  // Pre-insert placeholder when compose opens (no network request)
   function prepareComposePlaceholders() {
+    if (!isLoggedIn()) return;
     var bodies = Array.prototype.slice.call(document.querySelectorAll('div[contenteditable="true"][role="textbox"]'));
     for (var i = 0; i < bodies.length; i++) {
       var body = bodies[i];
@@ -120,10 +138,9 @@
   }, true);
 
   function pollOpens() {
+    if (!isLoggedIn()) return;
     var since = getSince();
-    fetch(BASE + '/api/opens?since=' + since, {
-      headers: { 'x-smt-token': TOKEN }, cache: 'no-store'
-    })
+    fetch(BASE + '/api/opens?since=' + since, { headers: authHeaders({}), cache: 'no-store' })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (data) {
         if (!data) return;
@@ -134,7 +151,6 @@
         var newest = since;
         opens.forEach(function (o) {
           if (o.time > newest) newest = o.time;
-          // Ignore self-opens: local app browsers and direct browser loads (not mail proxies)
           var ua = String(o.ua || '');
           var isMailProxy = /GoogleImageProxy|YahooMailProxy|Microsoft Outlook|Thunderbird|Zimbra/i.test(ua);
           var isDirectBrowser = /Mozilla\//i.test(ua) && !isMailProxy;
@@ -210,7 +226,6 @@
         if (subjKey && keyText.indexOf(subjKey) !== -1) { matched = bySubject[subjKey]; break; }
       }
 
-            // Fallback: match by body snippet (works even if subject capture was wrong/empty)
       if (!matched && snipText.length >= 6) {
         for (var k = 0; k < db.length; k++) {
           var r = db[k];
@@ -220,7 +235,6 @@
         }
       }
 
-            // Empty-subject tracked mails: Gmail shows "(no subject)"
       if (!matched && noSubject.length && (subjText === '(no subject)' || subjText === '')) {
         for (var i = 0; i < noSubject.length; i++) {
           var t = noSubject[i];
@@ -234,7 +248,6 @@
       if (!matched) return;
       used[matched.id] = true;
 
-      // Update existing badge if state changed
       if (existing) {
         var wantGreen = matched.opened;
         var isGreen = existing.title.indexOf('Opened') !== -1;
@@ -269,4 +282,3 @@
     });
   } catch (e) {}
 })();
-

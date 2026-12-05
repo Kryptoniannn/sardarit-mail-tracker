@@ -1,39 +1,29 @@
 # Sardarit Mail Tracker
 
-Gmail sent/open tracker extension (MV3). Shows **gray single tick** when sent and **green double tick** when recipient opens (real mail-proxy open).
+Gmail sent/open tracker extension (MV3) with **per-user accounts** (Google sign-in via PocketBase). Each user sees only their own tracking history.
+
+## How it works
+- Install extension and click **Continue with Google** in the popup.
+- When you send a tracked Gmail message, a 1x1 tracking pixel is inserted.
+- **Gray single tick** = sent/tracked.
+- **Green double tick** = recipient opened (mail-proxy open; self-opens are filtered).
 
 ## Install (new PC)
-
 1. Install [Git for Windows](https://git-scm.com/download/win).
-2. Run `INSTALL_EXTENSION.cmd`, or manually:
-
-```bat
-git clone https://github.com/Kryptoniannn/sardarit-mail-tracker.git
-```
-
-3. Load unpacked extension:
-   - **Edge:** `edge://extensions` > Developer mode > Load unpacked > select `sardarit-mail-tracker` folder.
-   - **OpenCode browser:** install/load unpacked from the same folder.
+2. Clone:
+   ```bat
+   git clone https://github.com/Kryptoniannn/sardarit-mail-tracker.git
+   ```
+3. Load unpacked:
+   - **Edge:** `edge://extensions` > Developer mode > Load unpacked > select the `sardarit-mail-tracker` folder.
+   - **Chrome:** `chrome://extensions` > Developer mode > Load unpacked > same folder.
 
 ## Update (all PCs)
-
-When code is updated on GitHub:
-
-1. Run `UPDATE_EXTENSION.cmd` in the extension folder (it runs `git pull origin main`).
-2. Reload the extension:
-   - **Edge:** `edge://extensions` > Sardarit Mail Tracker > Reload
-   - **OpenCode:** restart OpenCode or remove/re-add the extension folder.
+1. Run `UPDATE_EXTENSION.cmd` (runs `git pull origin main`).
+2. Reload the extension (Edge: `edge://extensions` > Reload).
 3. Refresh Gmail tabs.
 
-You can also click **Check for updates** in the extension popup. If a newer version is available, run `UPDATE_EXTENSION.cmd` and reload.
-
-## Tracking behavior
-
-- **Gray single tick:** mail sent/tracked.
-- **Green double tick:** recipient opened (counted only for mail-proxy opens like GoogleImageProxy; direct browser/self-opens are ignored).
-- 90-second guard ignores very early opens after send to reduce false positives.
-
-## Notes
-
-- Tracker server: `https://smt.srv2197079.hstgr.cloud`
-- After extension reload, use popup **Reset local tracking cache** if old marks look wrong.
+## Backend
+- Tracker API: `https://smt.srv2197079.hstgr.cloud` (Node server, per-user)
+- Auth/DB: `https://pb.srv2197079.hstgr.cloud` (PocketBase, Google OAuth)
+- Data is stored per user (PocketBase collection `mail_events` with owner rules). Users cannot see each other's history.

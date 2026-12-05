@@ -1,7 +1,7 @@
 (function () {
   var BASE = 'https://smt.srv2197079.hstgr.cloud';
-  var TOKEN = '_6SJQQz2Bbufdc8dTkoUGur-ilBnrcEKA45ESBukYv0';
   var filter = 'all', data = { sent: [], opens: [] };
+  var token = '', user = null;
   var $ = function (id) { return document.getElementById(id); };
   var PROXY = /GoogleImageProxy|YahooMailProxy|Microsoft Outlook|Thunderbird|Zimbra/i;
 
@@ -46,6 +46,10 @@
       return filter === 'all' || (filter === 'opened' ? r.opens > 0 : r.opens === 0);
     });
     var list = $('list');
+    if (!token) {
+      list.innerHTML = '<div class="empty">Sign in with Google to see your tracking history.</div>';
+      return;
+    }
     if (!view.length) {
       list.innerHTML = '<div class="empty">' + (rows.length ? 'Nothing here yet.' : 'No tracked emails yet.<br>Send an email from Gmail!') + '</div>';
       return;
@@ -69,19 +73,48 @@
     });
   }
 
+  function showAuthState() {
+    $('signedOut').style.display = token ? 'none' : 'block';
+    $('signedIn').style.display = token ? 'flex' : 'none';
+    $('whoEmail').textContent = (user && (user.email || user.name)) || '';
+  }
+
   function load() {
-    fetch(BASE + '/api/list', { headers: { 'x-smt-token': TOKEN }, cache: 'no-store' })
-      .then(function (r) { if (!r.ok) throw 0; return r.json(); })
+    if (!token) {
+      $('conn').className = 'conn bad';
+      $('connTxt').textContent = 'Sign in required';
+      $('sync').textContent = '';
+      data = { sent: [], opens: [] };
+      render();
+      return;
+    }
+    fetch(BASE + '/api/list', { headers: { 'Authorization': 'Bearer ' + token }, cache: 'no-store' })
+      .then(function (r) {
+        if (r.status === 401) {
+          token = ''; user = null;
+          chrome.storage.local.remove(['pbToken', 'pbUser']);
+          showAuthState();
+          throw new Error('auth');
+        }
+        if (!r.ok) throw new Error('http');
+        return r.json();
+      })
       .then(function (j) {
-        data = j;
+        data = j || { sent: [], opens: [] };
+        if (j && j.user) { user = j.user; $('whoEmail').textContent = user.email || user.name || ''; }
         $('conn').className = 'conn ok';
-        $('connTxt').textContent = 'Live · connected to VPS';
+        $('connTxt').textContent = 'Live · connected';
         $('sync').textContent = 'synced ' + clock(Date.now());
         render();
       })
-      .catch(function () {
-        $('conn').className = 'conn bad';
-        $('connTxt').textContent = 'Server unreachable';
+      .catch(function (e) {
+        if (e && e.message === 'auth') {
+          $('conn').className = 'conn bad';
+          $('connTxt').textContent = 'Sign in required';
+        } else {
+          $('conn').className = 'conn bad';
+          $('connTxt').textContent = 'Server unreachable';
+        }
       });
   }
 
@@ -119,7 +152,7 @@
       .then(function (remote) {
         var rv = remote.version || '0.0.0';
         if (cmpVer(rv, local) > 0) {
-          msg.innerHTML = 'Update available: v' + rv + ' (current v' + local + '). Run UPDATE_EXTENSION.cmd in extension folder, then reload extension.';
+          msg.innerHTML = 'Update available: v' + rv + ' (current v' + local + '). Run UPDATE_EXTENSION.cmd, then reload extension.';
         } else {
           msg.textContent = 'Up to date (v' + local + ').';
         }
@@ -127,6 +160,37 @@
       .catch(function () { msg.textContent = 'Could not check update (GitHub unreachable).'; });
   });
 
-  load();
+  $('btnLogin').addEventListener('click', function () {
+    $('loginMsg').textContent = 'Opening Google sign-in…';
+    chrome.runtime.sendMessage({ type: 'SMT_LOGIN' }, function (res) {
+      if (chrome.runtime.lastError) { $('loginMsg').textContent = 'Could not start sign-in.'; return; }
+      if (res && res.ok) $('loginMsg').textContent = 'Complete sign-in in the opened tab…';
+      else $('loginMsg').textContent = (res && res.error) ? res.error : 'Sign-in failed.';
+    });
+  });
+
+  $('btnLogout').addEventListener('click', function () {
+    chrome.runtime.sendMessage({ type: 'SMT_LOGOUT' }, function () {
+      token = ''; user = null; data = { sent: [], opens: [] };
+      showAuthState(); load();
+    });
+  });
+
+  chrome.storage.onChanged.addListener(function (changes, area) {
+    if (area !== 'local') return;
+    if (changes.pbToken || changes.pbUser) {
+      chrome.storage.local.get({ pbToken: '', pbUser: null }, function (d) {
+        token = d.pbToken || ''; user = d.pbUser || null;
+        showAuthState(); load();
+      });
+    }
+  });
+
+  chrome.storage.local.get({ pbToken: '', pbUser: null }, function (d) {
+    token = d.pbToken || ''; user = d.pbUser || null;
+    showAuthState();
+    load();
+  });
+
   setInterval(load, 5000);
 })();
