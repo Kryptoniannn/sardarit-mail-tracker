@@ -24,7 +24,7 @@
       var ua = String(o.ua || '');
       if (!PROXY.test(ua)) return;
       var s = (data.sent || []).find(function (x) { return x.id === o.id; });
-      if (s && s.ts && o.time < s.ts + 90000) return;
+      if (s && s.ts && o.time < s.ts + 10000) return;
       (real[o.id] = real[o.id] || []).push(o.time);
     });
     return (data.sent || []).map(function (s) {
@@ -144,21 +144,24 @@
   });
 
   function cmpVer(a,b){ var pa=String(a||'').split('.').map(Number), pb=String(b||'').split('.').map(Number); for(var i=0;i<Math.max(pa.length,pb.length);i++){ var x=pa[i]||0,y=pb[i]||0; if(x>y) return 1; if(x<y) return -1; } return 0; }
-  $('checkUpdate').addEventListener('click', function () {
-    var msg = $('updateMsg'); msg.textContent = 'Checking update…';
+  function checkUpdate(manual) {
+    var msg = $('updateMsg'); if (manual) msg.textContent = 'Checking update…';
     var local = chrome.runtime.getManifest().version;
     fetch('https://raw.githubusercontent.com/Kryptoniannn/sardarit-mail-tracker/main/manifest.json', { cache: 'no-store' })
       .then(function (r) { if (!r.ok) throw 0; return r.json(); })
       .then(function (remote) {
         var rv = remote.version || '0.0.0';
         if (cmpVer(rv, local) > 0) {
-          msg.innerHTML = 'Update available: v' + rv + ' (current v' + local + '). Run UPDATE_EXTENSION.cmd, then reload extension.';
+          msg.innerHTML = '<b style="color:#f9ab00">Update available: v' + rv + '</b> (current v' + local + ').<br>1) Run <b>UPDATE_EXTENSION.cmd</b> in extension folder<br>2) Open <b>edge://extensions</b> and click <b>Reload</b><br>3) Refresh Gmail tab';
+          $('checkUpdate').querySelector('svg').style.fill = '#f9ab00';
         } else {
-          msg.textContent = 'Up to date (v' + local + ').';
+          if (manual) msg.textContent = 'Up to date (v' + local + ').';
         }
       })
-      .catch(function () { msg.textContent = 'Could not check update (GitHub unreachable).'; });
-  });
+      .catch(function () { if (manual) msg.textContent = 'Could not check update (GitHub unreachable).'; });
+  }
+  $('checkUpdate').addEventListener('click', function () { checkUpdate(true); });
+  checkUpdate(false);
 
   $('btnLogin').addEventListener('click', function () {
     $('loginMsg').textContent = 'Opening Google sign-in…';

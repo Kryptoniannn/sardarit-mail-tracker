@@ -15,11 +15,22 @@
     AUTH_TOKEN = v || '';
     try { if (AUTH_TOKEN) localStorage.setItem('smtPbToken', AUTH_TOKEN); else localStorage.removeItem('smtPbToken'); } catch (e) {}
   }
-  try { chrome.storage.local.get(['smtUid','pbToken'], function (d) { UID = (d && d.smtUid) || ''; syncToken((d && d.pbToken) || ''); }); } catch (e) {}
+  function ensureUid(cb) {
+    if (UID) return cb(UID);
+    try {
+      chrome.storage.local.get('smtUid', function (d) {
+        if (d && d.smtUid) { UID = d.smtUid; return cb(UID); }
+        var id = (crypto.randomUUID ? crypto.randomUUID().replace(/-/g, '').slice(0, 16) : (Date.now().toString(36)+Math.random().toString(36).slice(2,10)));
+        chrome.storage.local.set({ smtUid: id }, function () { UID = id; cb(UID); });
+      });
+    } catch (e) { cb(UID); }
+  }
+  try { chrome.storage.local.get(['smtUid','pbToken'], function (d) { UID = (d && d.smtUid) || ''; syncToken((d && d.pbToken) || ''); if (!UID) ensureUid(function(){}); }); } catch (e) {}
   try {
     chrome.storage.onChanged.addListener(function (changes, area) {
       if (area !== 'local') return;
       if (changes.pbToken) syncToken(changes.pbToken.newValue || '');
+      if (changes.smtUid && changes.smtUid.newValue) UID = changes.smtUid.newValue;
     });
   } catch (e) {}
   try {
@@ -93,9 +104,11 @@
     if (!id) return;
     if (body.dataset.smtTracked === '1') return;
 
-    pixel.src = BASE + '/pixel/' + id + '.png?u=' + UID + '&t=' + Date.now();
-    pixel.removeAttribute('data-smt-pending');
     body.dataset.smtTracked = '1';
+    ensureUid(function (uid) {
+      pixel.src = BASE + '/pixel/' + id + '.png?u=' + encodeURIComponent(uid || '') + '&t=' + Date.now();
+      pixel.removeAttribute('data-smt-pending');
+    });
 
     var subjectInput = document.querySelector('input[name="subjectbox"]') || document.querySelector('input[aria-label="Subject"]');
     var subject = subjectInput ? (subjectInput.value || '') : '';
