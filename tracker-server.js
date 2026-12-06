@@ -204,7 +204,10 @@ const server = http.createServer(async (req, res) => {
         const since = Number(u.searchParams.get('since') || 0);
         const sinceIso = new Date(since > 0 ? since : 0).toISOString().replace('T', ' ');
         const filter = encodeURIComponent(`direction="open" && event_time>"${sinceIso}"`);
-        const openR = await pbFetch('/api/collections/mail_events/records?perPage=200&sort=-event_time&filter=' + filter, { headers: { 'Authorization': user.token } });
+        // Oldest first: with a long gap since the last check there may be more
+        // than one page of opens. Returning the oldest batch lets the client
+        // advance its watermark page by page instead of skipping the backlog.
+        const openR = await pbFetch('/api/collections/mail_events/records?perPage=200&sort=event_time&filter=' + filter, { headers: { 'Authorization': user.token } });
         const opens = (openR.json.items || []).map(r => ({ id: r.mail_id, subject: r.subject || '', time: r.event_time ? new Date(r.event_time).getTime() : 0, ip: r.ip || '', ua: r.ua || '' }));
         return json(res, 200, { opens });
       }

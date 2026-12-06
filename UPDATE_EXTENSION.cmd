@@ -8,7 +8,8 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-git pull origin main
+git fetch origin
+git reset --hard origin/main
 if errorlevel 1 (
   echo.
   echo Update failed. Check internet/GitHub access.
