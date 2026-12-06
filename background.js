@@ -159,31 +159,29 @@
     });
   }
 
+  // Block our own tracking pixel everywhere in this browser profile, so opening
+  // your own sent mail (any Gmail tab/window) never reaches the server as an "open".
   function updateRules() {
     getUid(function (uid) {
-      chrome.tabs.query({ url: 'https://mail.google.com/*' }, function (tabs) {
-        var tabIds = tabs.map(function (t) { return t.id; });
-        var rules = [];
-        if (tabIds.length) {
-          var px = '\\\\/pixel\\\\/[0-9a-fA-F]+\\\\.png.*[?&]u=' + uid + '(?:$|&)';
-          rules.push({ id: 2, priority: 1, action: { type: 'block' },
-            condition: { regexFilter: '.*' + px, resourceTypes: ['image'], tabIds: tabIds } });
-          rules.push({ id: 1, priority: 2,
-            action: { type: 'redirect', redirect: { regexSubstitution: '\\\\1' } },
-            condition: { regexFilter: '.*(?:meips|proxy).*#(.*' + px + '.*)', resourceTypes: ['image'], tabIds: tabIds } });
-        }
-        chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [1, 2], addRules: rules }, function () {
-          if (chrome.runtime.lastError) console.warn('SMT rules:', chrome.runtime.lastError.message);
-        });
+      if (!uid) return;
+      var px = '\\/pixel\\/[0-9a-fA-F]+\\.png.*[?&]u=' + uid + '(?:$|&)';
+      var addRules = [
+        { id: 2, priority: 1, action: { type: 'block' },
+          condition: { regexFilter: '.*' + px, resourceTypes: ['image'] } },
+        { id: 1, priority: 2,
+          action: { type: 'redirect', redirect: { regexSubstitution: '\\1' } },
+          condition: { regexFilter: '.*(?:meips|proxy).*#(.*' + px + '.*)', resourceTypes: ['image'] } }
+      ];
+      chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: [1, 2], addRules: addRules }, function () {
+        if (chrome.runtime.lastError) console.warn('SMT rules:', chrome.runtime.lastError.message);
       });
     });
   }
   chrome.runtime.onInstalled.addListener(updateRules);
   chrome.runtime.onStartup.addListener(updateRules);
-  chrome.tabs.onUpdated.addListener(function (id, info, tab) {
-    if (tab && tab.url && tab.url.indexOf('https://mail.google.com') === 0) updateRules();
+  chrome.storage.onChanged.addListener(function (changes, area) {
+    if (area === 'local' && changes.smtUid && changes.smtUid.newValue) updateRules();
   });
-  chrome.tabs.onRemoved.addListener(updateRules);
   updateRules();
 
   chrome.notifications.onClicked.addListener(function (id) {
