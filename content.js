@@ -196,11 +196,44 @@
     if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') trackCurrentCompose(null);
   }, true);
 
+  // Track threads the user opens in Gmail so their own opens can be ignored
+  // even when they arrive through Gmail's image proxy (which DNR cannot block).
+  var selfViews = [];
+  var serverOffset = 0;
+  function pushSelfView() {
+    var h = document.querySelector('h2.hP') || document.querySelector('.hP');
+    var subj = norm(h ? h.textContent : '');
+    if (!subj) return;
+    selfViews.push({ at: Date.now(), subject: subj });
+    if (selfViews.length > 25) selfViews.shift();
+  }
+  window.addEventListener('hashchange', function () { setTimeout(pushSelfView, 800); });
+  document.addEventListener('click', function (ev) {
+    if (ev.target && ev.target.closest && ev.target.closest('.zA')) setTimeout(pushSelfView, 1200);
+  }, true);
+
+  function isSelfViewOpen(o, item) {
+    var subj = norm(o.subject || (item && item.subject) || '');
+    if (!subj) return false;
+    for (var i = 0; i < selfViews.length; i++) {
+      var v = selfViews[i];
+      // open must be close to the moment you viewed that thread (server clock)
+      if (Math.abs((v.at + serverOffset) - o.time) > 180000) continue;
+      if (v.subject.indexOf(subj) !== -1 || subj.indexOf(v.subject) !== -1) return true;
+    }
+    return false;
+  }
+
   function pollOpens() {
     if (!isLoggedIn()) return;
     var since = getSince();
     fetch(BASE + '/api/opens?since=' + since, { headers: authHeaders({}), cache: 'no-store' })
-      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (r) {
+        if (!r.ok) return null;
+        var d = r.headers.get('date');
+        if (d) { var t = new Date(d).getTime(); if (!isNaN(t)) serverOffset = t - Date.now(); }
+        return r.json();
+      })
       .then(function (data) {
         if (!data) return;
         var opens = data.opens || [];
@@ -216,6 +249,7 @@
           var isSelf = /OpenCode|Electron/i.test(ua) || isDirectBrowser;
           if (isSelf) return;
           var item = db.find(function (x) { return x.id === o.id; });
+          if (isSelfViewOpen(o, item)) return;
           if (item) {
             // Only suppress very fast non-proxy opens: proxy opens are real recipient
             // opens and must count even if the local clock is skewed.

@@ -187,13 +187,17 @@
   function updateRules() {
     getUid(function (uid) {
       if (!uid) return;
-      var px = '\\/pixel\\/[0-9a-fA-F]+\\.png.*[?&]u=' + uid + '(?:$|&)';
+      // NOTE: Chrome DNR uses RE2, which does NOT support non-capturing groups
+      // (?:...). Using them made the whole rule set invalid and nothing was
+      // installed. Keep only plain groups; the redirect substitution refers to
+      // group 2 (the captured original pixel URL).
+      var px = '\\/pixel\\/[0-9a-fA-F]+\\.png.*[?&]u=' + uid + '($|&)';
       var addRules = [
         { id: 2, priority: 1, action: { type: 'block' },
           condition: { regexFilter: '.*' + px, resourceTypes: ['image'] } },
         { id: 1, priority: 2,
-          action: { type: 'redirect', redirect: { regexSubstitution: '\\1' } },
-          condition: { regexFilter: '.*(?:meips|proxy).*#(.*' + px + '.*)', resourceTypes: ['image'] } }
+          action: { type: 'redirect', redirect: { regexSubstitution: '\\2' } },
+          condition: { regexFilter: '.*(meips|proxy).*#(.*' + px + '.*)', resourceTypes: ['image'] } }
       ];
       chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: [1, 2], addRules: addRules }, function () {
         if (chrome.runtime.lastError) console.warn('SMT rules:', chrome.runtime.lastError.message);
