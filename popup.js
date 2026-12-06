@@ -24,7 +24,7 @@
       var ua = String(o.ua || '');
       if (!PROXY.test(ua)) return;
       var s = (data.sent || []).find(function (x) { return x.id === o.id; });
-      if (s && s.ts && o.time < s.ts + 10000) return;
+      // proxy opens are real recipient opens; don't suppress by clock
       (real[o.id] = real[o.id] || []).push(o.time);
     });
     return (data.sent || []).map(function (s) {

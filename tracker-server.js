@@ -12,7 +12,7 @@ const path = require('path');
 const PORT = process.env.SMT_PORT || 8787;
 const PB = (process.env.PB_URL || 'https://pb.srv2197079.hstgr.cloud').replace(/\/$/, '');
 const PB_ADMIN_EMAIL = process.env.PB_ADMIN_EMAIL || 'admin@sardarit.tech';
-const PB_ADMIN_PASS = process.env.PB_ADMIN_PASS || '';
+const PB_ADMIN_PASS = process.env.PB_ADMIN_PASS || ''; // required: set via env, never commit it
 const LEGACY_TOKEN = process.env.SMT_TOKEN || '';
 const DATA = path.join(__dirname, 'tracker-data.json');
 
@@ -52,6 +52,7 @@ async function pbFetch(p, opts) {
 let adminToken = null;
 let adminTokenExp = 0;
 async function getAdminToken() {
+  if (!PB_ADMIN_PASS) throw new Error('PB_ADMIN_PASS env is not set');
   const now = Date.now() / 1000;
   if (adminToken && adminTokenExp - 60 > now) return adminToken;
   const r = await pbFetch('/api/collections/_superusers/auth-with-password', {

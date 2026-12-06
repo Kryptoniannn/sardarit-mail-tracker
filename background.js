@@ -25,7 +25,28 @@
   }
 
   function setAuth(token, user, cb) {
-    chrome.storage.local.set({ pbToken: token || '', pbUser: user || null }, function () { cb && cb(); });
+    chrome.storage.local.set({ pbToken: token || '', pbUser: user || null, pbRefreshedAt: token ? Date.now() : 0 }, function () { cb && cb(); });
+  }
+
+  // Keep the PocketBase session alive: refresh the token every few days.
+  function refreshAuth() {
+    getAuth(function (token, user) {
+      if (!token) return;
+      chrome.storage.local.get({ pbRefreshedAt: 0 }, function (d) {
+        if (Date.now() - (d.pbRefreshedAt || 0) < 3 * 24 * 3600 * 1000) return;
+        fetch(PB_BASE + '/api/collections/users/auth-refresh', {
+          method: 'POST',
+          headers: { 'Authorization': token }
+        })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (j) {
+            if (j && j.token && j.record) {
+              setAuth(j.token, { id: j.record.id, email: j.record.email, name: j.record.name || '', avatar: j.record.avatar || '' });
+            }
+          })
+          .catch(function () {});
+      });
+    });
   }
 
   function clearAuth(cb) {
@@ -104,8 +125,10 @@
   // ---- Poll opens (per-user) ----
   chrome.alarms.onAlarm.addListener(function (a) {
     if (a.name !== 'smt-poll') return;
+    refreshAuth();
     poll();
   });
+  chrome.runtime.onStartup.addListener(refreshAuth);
 
   function poll() {
     getAuth(function (token) {
@@ -203,6 +226,10 @@
     }
     if (msg && msg.type === 'SMT_GET_AUTH') {
       getAuth(function (token, user) { sendResponse({ ok: !!token, token: token, user: user }); });
+      return true;
+    }
+    if (msg && msg.type === 'SMT_GET_UID') {
+      getUid(function (uid) { sendResponse({ uid: uid }); });
       return true;
     }
   });

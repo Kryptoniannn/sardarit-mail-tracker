@@ -18,12 +18,12 @@
   function ensureUid(cb) {
     if (UID) return cb(UID);
     try {
-      chrome.storage.local.get('smtUid', function (d) {
-        if (d && d.smtUid) { UID = d.smtUid; return cb(UID); }
-        var id = (crypto.randomUUID ? crypto.randomUUID().replace(/-/g, '').slice(0, 16) : (Date.now().toString(36)+Math.random().toString(36).slice(2,10)));
-        chrome.storage.local.set({ smtUid: id }, function () { UID = id; cb(UID); });
+      chrome.runtime.sendMessage({ type: 'SMT_GET_UID' }, function (res) {
+        if (chrome.runtime.lastError) res = null;
+        if (res && res.uid) { UID = res.uid; return cb(UID); }
+        chrome.storage.local.get('smtUid', function (d) { UID = (d && d.smtUid) || ''; cb(UID); });
       });
-    } catch (e) { cb(UID); }
+    } catch (e) { cb(''); }
   }
   try { chrome.storage.local.get(['smtUid','pbToken'], function (d) { UID = (d && d.smtUid) || ''; syncToken((d && d.pbToken) || ''); if (!UID) ensureUid(function(){}); }); } catch (e) {}
   try {
@@ -58,9 +58,19 @@
 
   function newId() {
     try { return crypto.randomUUID().replace(/-/g, ''); }
-    catch (e) { return Date.now().toString(36) + Math.random().toString(36).slice(2, 12); }
+    catch (e) {
+      var out = '';
+      for (var i = 0; i < 32; i++) out += Math.floor(Math.random() * 16).toString(16);
+      return out;
+    }
   }
   function norm(s) { return (s || '').replace(/\s+/g, ' ').trim().toLowerCase(); }
+
+  function markRegistered(id) {
+    var db = loadDB();
+    var it = db.find(function (x) { return x.id === id; });
+    if (it && !it.registered) { it.registered = true; saveDB(db); }
+  }
 
   function register(rec) {
     if (!isLoggedIn()) return;
@@ -69,9 +79,46 @@
         method: 'POST',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(rec), mode: 'cors', keepalive: true
+      }).then(function (r) {
+        if (r && r.ok) markRegistered(rec.id);
       }).catch(function () {});
     } catch (e) {}
   }
+
+  // Retry registrations that failed (offline, expired token, server hiccup)
+  function retryPending() {
+    if (!isLoggedIn()) return;
+    var db = loadDB();
+    var pending = db.filter(function (x) { return !x.registered && (x.attempts || 0) < 30; }).slice(0, 3);
+    if (!pending.length) return;
+    pending.forEach(function (x) { x.attempts = (x.attempts || 0) + 1; });
+    saveDB(db);
+    pending.forEach(register);
+  }
+
+  // Page-world bridge: captures Gmail's real thread/message ids at send time.
+  function injectBridge() {
+    try {
+      if (document.getElementById('smt-bridge')) return;
+      var sc = document.createElement('script');
+      sc.id = 'smt-bridge';
+      sc.src = chrome.runtime.getURL('gmail-inject.js');
+      (document.head || document.documentElement).appendChild(sc);
+      sc.onload = function () { sc.remove(); };
+    } catch (e) {}
+  }
+  injectBridge();
+  document.addEventListener('smt-sent', function (ev) {
+    var d = ev && ev.detail;
+    if (!d || !d.id) return;
+    var db = loadDB();
+    var item = db.find(function (x) { return x.id === d.id; });
+    if (!item) return;
+    if (d.threadId) item.threadId = d.threadId;
+    if (d.messageId) item.messageId = d.messageId;
+    saveDB(db);
+    scanRows();
+  });
 
   var BLANK_PIXEL = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 
@@ -123,6 +170,7 @@
     var subject = subjectInput ? (subjectInput.value || '') : '';
     var snippet = norm((body.innerText || '').slice(0, 120));
     var rec = { id: id, subject: subject, to: '', ts: Date.now(), opened: false, snippet: snippet };
+    try { document.dispatchEvent(new CustomEvent('smt-pending', { detail: { id: id, subject: subject } })); } catch (e) {}
     var db = loadDB();
     if (!db.find(function (x) { return x.id === id; })) {
       db.unshift(rec);
@@ -139,7 +187,7 @@
     var btn = el.closest('[role="button"], [data-tooltip], button');
     if (!btn) return;
     var label = (btn.getAttribute('aria-label') || '') + ' ' + (btn.getAttribute('data-tooltip') || '') + ' ' + (btn.textContent || '');
-    if (/\bsend\b/i.test(label) && !/send later|schedule/i.test(label)) {
+    if (/\bsend\b|পাঠান|भेजें|senden|enviar|envoyer/i.test(label)) {
       trackCurrentCompose(btn);
     }
   }, true);
@@ -185,7 +233,8 @@
       .catch(function () {});
   }
 
-  setInterval(function(){ if(alive()) pollOpens(); }, 2500);
+  setInterval(function(){ if(alive()) { retryPending(); pollOpens(); } }, 2500);
+  retryPending();
   pollOpens();
 
   function createBadge(t) {
@@ -236,7 +285,13 @@
       var m = exact && firstUnused(exact);
       if (m) return m;
       for (var k in bySubject) {
-        if (k && text.indexOf(k) !== -1) { m = firstUnused(bySubject[k]); if (m) return m; }
+        if (!k) continue;
+        // Gmail truncates long subjects in the list ("Subjec..."), so also
+        // match when the row text is a prefix of the stored subject.
+        if (text.indexOf(k) !== -1 || (text.length >= 8 && k.indexOf(text) === 0)) {
+          m = firstUnused(bySubject[k]);
+          if (m) return m;
+        }
       }
       return null;
     }

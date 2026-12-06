@@ -4,11 +4,17 @@
 (function () {
   'use strict';
 
+  if (window.__smtBridge) return;
+  window.__smtBridge = true;
+
   var pending = null;
 
   // Content script -> page world: a send is about to happen.
   document.addEventListener('smt-pending', function (e) {
-    if (e && e.detail) pending = e.detail;
+    if (e && e.detail) {
+      pending = e.detail;
+      pending.at = Date.now();
+    }
   });
 
   var origOpen = XMLHttpRequest.prototype.open;
@@ -20,6 +26,8 @@
   };
 
   XMLHttpRequest.prototype.send = function (body) {
+    // Ignore stale pending markers (e.g. user clicked Send but Gmail aborted).
+    if (pending && Date.now() - (pending.at || 0) > 120000) pending = null;
     if (this.__smtIsSend && pending) {
       var self = this;
       var p = pending;
@@ -40,8 +48,11 @@
           var ranked = Object.keys(counts).sort(function (a, b) {
             return counts[b] - counts[a];
           });
-          var threadId = ranked[0] || null;
-          var messageId = ranked[1] || ranked[0] || null;
+          // Only report ids that repeat in the response (Gmail echoes the real
+          // thread/message ids several times; a single occurrence is noise).
+          var confident = ranked.filter(function (k) { return counts[k] >= 2; });
+          var threadId = confident[0] || null;
+          var messageId = confident[1] || confident[0] || null;
           document.dispatchEvent(new CustomEvent('smt-sent', {
             detail: {
               id: p.id,
