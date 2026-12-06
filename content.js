@@ -29,7 +29,7 @@
   try {
     chrome.storage.onChanged.addListener(function (changes, area) {
       if (area !== 'local') return;
-      if (changes.pbToken) syncToken(changes.pbToken.newValue || '');
+      if (changes.pbToken) { syncToken(changes.pbToken.newValue || ''); scanRows(); }
       if (changes.smtUid && changes.smtUid.newValue) UID = changes.smtUid.newValue;
     });
   } catch (e) {}
@@ -298,9 +298,21 @@
     return b;
   }
 
+  function clearBadges() {
+    Array.prototype.forEach.call(document.querySelectorAll('.smt-check'), function (b) {
+      var cell = b.parentNode;
+      b.remove();
+      if (cell && cell.style && cell.querySelector && !cell.querySelector('.smt-check')) {
+        cell.style.paddingLeft = '';
+      }
+    });
+  }
+
   function scanRows() {
+    // The extension is inactive until the user signs in with Google.
+    if (!isLoggedIn()) { clearBadges(); return; }
     var db = loadDB();
-    if (!db.length) return;
+    if (!db.length) { clearBadges(); return; }
     var bySubject = {};
     var noSubject = [];
     db.forEach(function (t) {
