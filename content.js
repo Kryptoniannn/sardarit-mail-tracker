@@ -29,7 +29,7 @@
   try {
     chrome.storage.onChanged.addListener(function (changes, area) {
       if (area !== 'local') return;
-      if (changes.pbToken) { syncToken(changes.pbToken.newValue || ''); scanRows(); }
+      if (changes.pbToken) { syncToken(changes.pbToken.newValue || ''); if (AUTH_TOKEN) mergeServerSent(true); scanRows(); }
       if (changes.smtUid && changes.smtUid.newValue) UID = changes.smtUid.newValue;
     });
   } catch (e) {}
@@ -280,8 +280,39 @@
     return false;
   }
 
+  // Local cache can be wiped (schema bump, extension reload) and mails can be
+  // sent from another device, so the server's sent list is the source of truth.
+  var lastSentSync = 0;
+  function mergeServerSent(force) {
+    if (!isLoggedIn()) return;
+    if (!force && Date.now() - lastSentSync < 60000) return;
+    lastSentSync = Date.now();
+    fetch(BASE + '/api/list', { headers: authHeaders({}), cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j) {
+        if (!j || !j.sent) return;
+        var db = loadDB();
+        var changed = false;
+        j.sent.forEach(function (s) {
+          if (!s || !s.id) return;
+          var it = db.find(function (x) { return x.id === s.id; });
+          if (!it) {
+            db.push({ id: s.id, subject: s.subject || '', to: s.to || '', ts: s.ts || 0, opened: false });
+            changed = true;
+          } else if ((s.subject && s.subject !== it.subject) || (s.ts && s.ts !== it.ts)) {
+            it.subject = s.subject || it.subject;
+            it.ts = s.ts || it.ts;
+            changed = true;
+          }
+        });
+        if (changed) { saveDB(db); scanRows(); }
+      })
+      .catch(function () {});
+  }
+
   function pollOpens() {
     if (!isLoggedIn()) return;
+    mergeServerSent(false);
     var since = getSince();
     fetch(BASE + '/api/opens?since=' + since, { headers: authHeaders({}), cache: 'no-store' })
       .then(function (r) {
@@ -325,6 +356,7 @@
 
   setInterval(function(){ if(alive()) { retryPending(); pollOpens(); } }, 2500);
   retryPending();
+  mergeServerSent(true);
   pollOpens();
 
   function createBadge(t) {
