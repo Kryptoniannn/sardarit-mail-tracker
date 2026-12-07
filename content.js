@@ -40,6 +40,21 @@
     }
   } catch (e) {}
 
+  try {
+    if (localStorage.getItem('smtIdFix1') !== '1') {
+      Object.keys(localStorage).forEach(function (k) {
+        if (k.indexOf('smtTracked_') === 0 && k.indexOf('_since') === -1) {
+          try {
+            var arr = JSON.parse(localStorage.getItem(k) || '[]') || [];
+            arr.forEach(function (x) { delete x.threadId; delete x.messageId; });
+            localStorage.setItem(k, JSON.stringify(arr));
+          } catch (e) {}
+        }
+      });
+      localStorage.setItem('smtIdFix1', '1');
+    }
+  } catch (e) {}
+
   function authHeaders(extra) {
     var h = Object.assign({}, extra || {});
     if (AUTH_TOKEN) h['Authorization'] = 'Bearer ' + AUTH_TOKEN;
@@ -114,9 +129,7 @@
     var db = loadDB();
     var item = db.find(function (x) { return x.id === d.id; });
     if (!item) return;
-    if (d.threadId) item.threadId = d.threadId;
-    if (d.messageId) item.messageId = d.messageId;
-    saveDB(db);
+    // bridge ids are heuristic guesses: not trusted (rows are matched by time+subject)
     scanRows();
   });
 
@@ -154,7 +167,13 @@
     var body = findComposeBody(btn);
     if (!body) return;
 
-    var pixel = body.querySelector('img[data-smt-id]') || ensureComposePixel(body);
+    // Never reuse a pixel from quoted text (reply/forward of one of your own tracked
+    // mails): that would give the new mail the OLD mail's id. Strip old pixels from
+    // the quote and always use a fresh pending pixel for this send.
+    Array.prototype.forEach.call(body.querySelectorAll('img[data-smt-id]'), function (im) {
+      if (im.getAttribute('data-smt-pending') !== '1') im.remove();
+    });
+    var pixel = ensureComposePixel(body);
     var id = pixel.getAttribute('data-smt-id');
     if (!id) return;
     if (body.dataset.smtTracked === '1') return;
@@ -224,6 +243,43 @@
     return false;
   }
 
+
+  // Recipient open vs. your own browser: your own browsers (incl. phone Chrome/Vivaldi,
+  // "Mobile Safari") are NOT recipient opens. Mail proxies / mail apps / webviews are.
+  function smtIsRecipientUA(ua) {
+    ua = String(ua || '');
+    if (/OpenCode|Electron/i.test(ua)) return false;
+    if (/GoogleImageProxy|ggpht|YahooMailProxy|Microsoft Outlook|Thunderbird|Zimbra|CFNetwork|Edge\/12\.246/i.test(ua)) return true;
+    if (!/Mozilla\//i.test(ua)) return true;
+    if (/;\s*wv\)/i.test(ua)) return true;
+    if (/(Chrome|CriOS|Firefox|FxiOS|Safari|Edg|OPR|Vivaldi)\//i.test(ua)) return false;
+    return true;
+  }
+
+  // Gmail app on the phone renders every message of a conversation, so opening
+  // ONE mail loads the pixels of ALL mails in that thread within seconds. Only
+  // the first open of such a burst is the mail the user actually opened.
+  var BURST_MS = 120000;
+  var burstRecent = [];
+  function baseSubject(s) {
+    return norm(s).replace(/^((re|fwd|fw|aw|sv|tr)\s*:\s*)+/i, '');
+  }
+  function burstKey(item, o) {
+    if (item && item.threadId) return 't:' + item.threadId;
+    return 's:' + baseSubject(o.subject || (item && item.subject) || '');
+  }
+  function isCollateralOpen(item, o) {
+    var key = burstKey(item, o);
+    burstRecent = burstRecent.filter(function (b) { return o.time - b.time <= BURST_MS; });
+    var same = null;
+    for (var i = 0; i < burstRecent.length; i++) {
+      if (burstRecent[i].key === key) { same = burstRecent[i]; break; }
+    }
+    if (same && same.id !== o.id) return true;
+    if (!same) burstRecent.push({ key: key, id: o.id, time: o.time });
+    return false;
+  }
+
   function pollOpens() {
     if (!isLoggedIn()) return;
     var since = getSince();
@@ -244,19 +300,19 @@
         opens.forEach(function (o) {
           if (o.time > newest) newest = o.time;
           var ua = String(o.ua || '');
-          var isMailProxy = /GoogleImageProxy|YahooMailProxy|Microsoft Outlook|Thunderbird|Zimbra/i.test(ua);
-          var isDirectBrowser = /Mozilla\//i.test(ua) && !isMailProxy;
-          var isSelf = /OpenCode|Electron/i.test(ua) || isDirectBrowser;
+          var isMailProxy = smtIsRecipientUA(ua);
+          var isSelf = !isMailProxy;
           if (isSelf) return;
           var item = db.find(function (x) { return x.id === o.id; });
           if (isSelfViewOpen(o, item)) return;
+          if (!(item && item.opened) && isCollateralOpen(item, o)) return;
           if (item) {
             // Only suppress very fast non-proxy opens: proxy opens are real recipient
             // opens and must count even if the local clock is skewed.
             if (!isMailProxy && item.ts && o.time < item.ts + 10000) return;
             if (!item.opened) { item.opened = true; updated = true; }
           } else {
-            db.unshift({ id: o.id, subject: o.subject || '', to: '', ts: o.time, opened: true });
+            db.push({ id: o.id, subject: o.subject || '', to: '', ts: o.time, opened: true, phantom: true });
             updated = true;
           }
         });
@@ -308,6 +364,20 @@
     });
   }
 
+  function rowTime(row) {
+    var el = row.querySelector('td.xW span[title], .xW span[title], td.xW span');
+    if (!el) return 0;
+    var t = el.getAttribute('title') || el.textContent || '';
+    var d = new Date(t);
+    if (!isNaN(d.getTime())) return d.getTime();
+    var m = String(t).match(/(\d{1,2}):(\d{2})\s*(AM|PM)?/i);
+    if (!m) return 0;
+    var h = +m[1];
+    if (m[3]) { var pm = /pm/i.test(m[3]); if (pm && h < 12) h += 12; if (!pm && h === 12) h = 0; }
+    var n = new Date(); n.setHours(h, +m[2], 0, 0);
+    return n.getTime();
+  }
+
   function scanRows() {
     // The extension is inactive until the user signs in with Google.
     if (!isLoggedIn()) { clearBadges(); return; }
@@ -316,26 +386,35 @@
     var bySubject = {};
     var noSubject = [];
     db.forEach(function (t) {
+      // phantom = an open for a mail we have no send record for (old mail,
+      // another device). It must never paint a tick on a different row.
+      if (t.phantom) return;
       if (t.subject) {
         var sk = norm(t.subject);
         (bySubject[sk] = bySubject[sk] || []).push(t);
       } else noSubject.push(t);
     });
 
-    function firstUnused(list) {
-      for (var i = 0; i < list.length; i++) if (!used[list[i].id]) return list[i];
-      return null;
+    function firstUnused(list, wantOpened) {
+      var fallback = null;
+      for (var i = 0; i < list.length; i++) {
+        var it = list[i];
+        if (used[it.id]) continue;
+        if (!!it.opened === wantOpened) return it;
+        if (!fallback) fallback = it;
+      }
+      return fallback;
     }
-    function matchSubject(text) {
+    function matchSubject(text, wantOpened) {
       var exact = bySubject[text];
-      var m = exact && firstUnused(exact);
+      var m = exact && firstUnused(exact, wantOpened);
       if (m) return m;
       for (var k in bySubject) {
         if (!k) continue;
         // Gmail truncates long subjects in the list ("Subjec..."), so also
         // match when the row text is a prefix of the stored subject.
         if (text.indexOf(k) !== -1 || (text.length >= 8 && k.indexOf(text) === 0)) {
-          m = firstUnused(bySubject[k]);
+          m = firstUnused(bySubject[k], wantOpened);
           if (m) return m;
         }
       }
@@ -359,18 +438,41 @@
 
       var matched = null;
       if (tid) {
+        // A Gmail row is a whole thread. Show the status of the NEWEST tracked
+        // mail in it, never an older mail's (opened) state.
+        var best = null;
         for (var q = 0; q < db.length; q++) {
           var it = db[q];
           if (used[it.id]) continue;
-          if (it.threadId === tid || it.messageId === tid || it.id === tid) { matched = it; break; }
+          if (it.threadId === tid || it.messageId === tid || it.id === tid) {
+            if (!best || (it.ts || 0) > (best.ts || 0)) best = it;
+          }
+        }
+        matched = best;
+      }
+      // Same-subject mails are common: tell rows apart by the send time shown in the row.
+      if (!matched) {
+        var rowTs = rowTime(row);
+        if (rowTs && subjText) {
+          var bestT = null, bestD = Infinity;
+          for (var z = 0; z < db.length; z++) {
+            var c = db[z];
+            if (used[c.id] || c.phantom || !c.ts) continue;
+            var cs = norm(c.subject);
+            if (!cs || !(cs === subjText || (subjText.length >= 8 && cs.indexOf(subjText) === 0) || subjText.indexOf(cs) !== -1)) continue;
+            var dd = Math.abs(c.ts - (rowTs + 30000));
+            if (dd <= 120000 && dd < bestD) { bestD = dd; bestT = c; }
+          }
+          matched = bestT;
         }
       }
-      if (!matched) matched = matchSubject(keyText);
+      var rowGreen = !!(existing && existing.title.indexOf('Opened') !== -1);
+      if (!matched) matched = matchSubject(keyText, rowGreen);
 
       if (!matched && snipText.length >= 6) {
         for (var k = 0; k < db.length; k++) {
           var r = db[k];
-          if (used[r.id] || !r.snippet || r.snippet.length < 6) continue;
+          if (used[r.id] || r.phantom || !r.snippet || r.snippet.length < 6) continue;
           var head = r.snippet.slice(0, 30);
           if (snipText.indexOf(head) !== -1 || (snipText.length >= 12 && head.indexOf(snipText.slice(0, 30)) === 0)) { matched = r; break; }
         }

@@ -130,6 +130,19 @@
   });
   chrome.runtime.onStartup.addListener(refreshAuth);
 
+
+  // Recipient open vs. your own browser: your own browsers (incl. phone Chrome/Vivaldi,
+  // "Mobile Safari") are NOT recipient opens. Mail proxies / mail apps / webviews are.
+  function smtIsRecipientUA(ua) {
+    ua = String(ua || '');
+    if (/OpenCode|Electron/i.test(ua)) return false;
+    if (/GoogleImageProxy|ggpht|YahooMailProxy|Microsoft Outlook|Thunderbird|Zimbra|CFNetwork|Edge\/12\.246/i.test(ua)) return true;
+    if (!/Mozilla\//i.test(ua)) return true;
+    if (/;\s*wv\)/i.test(ua)) return true;
+    if (/(Chrome|CriOS|Firefox|FxiOS|Safari|Edg|OPR|Vivaldi)\//i.test(ua)) return false;
+    return true;
+  }
+
   function poll() {
     getAuth(function (token) {
       if (!token) return;
@@ -150,9 +163,7 @@
             opens.forEach(function (o) {
               if (o.time > newest) newest = o.time;
               var ua = String(o.ua || '');
-              var isMailProxy = /GoogleImageProxy|YahooMailProxy|Microsoft Outlook|Thunderbird|Zimbra/i.test(ua);
-              var isDirectBrowser = /Mozilla\//i.test(ua) && !isMailProxy;
-              if (/OpenCode|Electron/i.test(ua) || isDirectBrowser) return;
+              if (!smtIsRecipientUA(ua)) return;
               realOpens.push(o);
             });
             chrome.storage.local.set({ lastCheck: newest });

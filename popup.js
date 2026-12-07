@@ -2,8 +2,20 @@
   var BASE = 'https://smt.srv2197079.hstgr.cloud';
   var filter = 'all', data = { sent: [], opens: [] };
   var token = '', user = null;
+
+  // Recipient open vs. your own browser: your own browsers (incl. phone Chrome/Vivaldi,
+  // "Mobile Safari") are NOT recipient opens. Mail proxies / mail apps / webviews are.
+  function smtIsRecipientUA(ua) {
+    ua = String(ua || '');
+    if (/OpenCode|Electron/i.test(ua)) return false;
+    if (/GoogleImageProxy|ggpht|YahooMailProxy|Microsoft Outlook|Thunderbird|Zimbra|CFNetwork|Edge\/12\.246/i.test(ua)) return true;
+    if (!/Mozilla\//i.test(ua)) return true;
+    if (/;\s*wv\)/i.test(ua)) return true;
+    if (/(Chrome|CriOS|Firefox|FxiOS|Safari|Edg|OPR|Vivaldi)\//i.test(ua)) return false;
+    return true;
+  }
   var $ = function (id) { return document.getElementById(id); };
-  var PROXY = /GoogleImageProxy|YahooMailProxy|Microsoft Outlook|Thunderbird|Zimbra/i;
+  var PROXY = { test: smtIsRecipientUA };
 
   try { chrome.action.setBadgeText({ text: '' }); } catch (e) {}
   try { $('ver').textContent = 'v' + chrome.runtime.getManifest().version; } catch (e) {}
@@ -18,13 +30,25 @@
   }
   function clock(ts) { return new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }
 
+  // Same rule as the Gmail page: when a phone mail app opens a conversation it
+  // loads every message's pixel at once, so only the first open of a burst counts.
+  var BURST_MS = 120000;
+  function baseSubject(s) { return String(s || '').toLowerCase().replace(/\s+/g, ' ').trim().replace(/^((re|fwd|fw|aw|sv|tr)\s*:\s*)+/i, ''); }
+
   function build() {
     var real = {};
-    (data.opens || []).forEach(function (o) {
+    var burst = [];
+    (data.opens || []).slice().sort(function (a, b) { return a.time - b.time; }).forEach(function (o) {
       var ua = String(o.ua || '');
       if (!PROXY.test(ua)) return;
       var s = (data.sent || []).find(function (x) { return x.id === o.id; });
       // proxy opens are real recipient opens; don't suppress by clock
+      var key = 's:' + baseSubject(o.subject || (s && s.subject) || '');
+      burst = burst.filter(function (b) { return o.time - b.time <= BURST_MS; });
+      var same = null;
+      for (var i = 0; i < burst.length; i++) if (burst[i].key === key) { same = burst[i]; break; }
+      if (same && same.id !== o.id) return; // collateral load from the same thread
+      if (!same) burst.push({ key: key, id: o.id, time: o.time });
       (real[o.id] = real[o.id] || []).push(o.time);
     });
     return (data.sent || []).map(function (s) {
