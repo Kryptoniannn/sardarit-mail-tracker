@@ -15,17 +15,43 @@
     AUTH_TOKEN = v || '';
     try { if (AUTH_TOKEN) localStorage.setItem('smtPbToken', AUTH_TOKEN); else localStorage.removeItem('smtPbToken'); } catch (e) {}
   }
+  function storeUid(v) {
+    UID = v || '';
+    try { if (UID) localStorage.setItem('smtUid', UID); } catch (e) {}
+  }
   function ensureUid(cb) {
     if (UID) return cb(UID);
     try {
       chrome.runtime.sendMessage({ type: 'SMT_GET_UID' }, function (res) {
         if (chrome.runtime.lastError) res = null;
-        if (res && res.uid) { UID = res.uid; return cb(UID); }
-        chrome.storage.local.get('smtUid', function (d) { UID = (d && d.smtUid) || ''; cb(UID); });
+        if (res && res.uid) { storeUid(res.uid); return cb(UID); }
+        chrome.storage.local.get('smtUid', function (d) { storeUid((d && d.smtUid) || ''); cb(UID); });
       });
-    } catch (e) { cb(''); }
+    } catch (e) {
+      // Extension context is gone (reloaded): fall back to the mirrored value.
+      try { storeUid(localStorage.getItem('smtUid') || ''); } catch (e2) {}
+      cb(UID);
+    }
   }
-  try { chrome.storage.local.get(['smtUid','pbToken'], function (d) { UID = (d && d.smtUid) || ''; syncToken((d && d.pbToken) || ''); if (!UID) ensureUid(function(){}); }); } catch (e) {}
+  function authFromStorage() {
+    try {
+      chrome.storage.local.get(['smtUid','pbToken'], function (d) {
+        if (chrome.runtime.lastError) { authFallback(); return; }
+        storeUid((d && d.smtUid) || '');
+        syncToken((d && d.pbToken) || '');
+        if (!UID) ensureUid(function(){});
+      });
+    } catch (e) { authFallback(); }
+  }
+  function authFallback() {
+    // The extension was reloaded while this tab stayed open: chrome.* is dead,
+    // but the page can still use the token mirrored in localStorage.
+    try {
+      if (!AUTH_TOKEN) AUTH_TOKEN = localStorage.getItem('smtPbToken') || '';
+      if (!UID) UID = localStorage.getItem('smtUid') || '';
+    } catch (e) {}
+  }
+  authFromStorage();
   try {
     chrome.storage.onChanged.addListener(function (changes, area) {
       if (area !== 'local') return;
@@ -285,10 +311,13 @@
   var lastSentSync = 0;
   function mergeServerSent(force) {
     if (!isLoggedIn()) return;
-    if (!force && Date.now() - lastSentSync < 60000) return;
+    if (!force && loadDB().length && Date.now() - lastSentSync < 60000) return;
     lastSentSync = Date.now();
     fetch(BASE + '/api/list', { headers: authHeaders({}), cache: 'no-store' })
-      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (r) {
+        if (r.status === 401) { requestTokenRefresh(); return null; }
+        return r.ok ? r.json() : null;
+      })
       .then(function (j) {
         if (!j || !j.sent) return;
         var db = loadDB();
@@ -310,12 +339,20 @@
       .catch(function () {});
   }
 
+  var lastRefreshAsk = 0;
+  function requestTokenRefresh() {
+    if (Date.now() - lastRefreshAsk < 60000) return;
+    lastRefreshAsk = Date.now();
+    try { chrome.runtime.sendMessage({ type: 'SMT_REFRESH_AUTH' }, function () { void chrome.runtime.lastError; }); } catch (e) {}
+  }
+
   function pollOpens() {
     if (!isLoggedIn()) return;
     mergeServerSent(false);
     var since = getSince();
     fetch(BASE + '/api/opens?since=' + since, { headers: authHeaders({}), cache: 'no-store' })
       .then(function (r) {
+        if (r.status === 401) { requestTokenRefresh(); return null; }
         if (!r.ok) return null;
         var d = r.headers.get('date');
         if (d) { var t = new Date(d).getTime(); if (!isNaN(t)) serverOffset = t - Date.now(); }
@@ -396,6 +433,8 @@
     });
   }
 
+  var lastScan = { at: 0, rows: 0, matched: 0, badges: 0 };
+
   function rowTime(row) {
     var el = row.querySelector('td.xW span[title], .xW span[title], td.xW span');
     if (!el) return 0;
@@ -456,6 +495,8 @@
     var used = {};
     var dirty = false;
     var rows = document.querySelectorAll('.zA');
+    lastScan.rows = rows.length;
+    lastScan.matched = 0;
     Array.prototype.forEach.call(rows, function (row) {
       var existing = row.querySelector('.smt-check');
       var snippetEl = row.querySelector('.y6, .y2');
@@ -522,6 +563,7 @@
 
       if (!matched) return;
       used[matched.id] = true;
+      lastScan.matched++;
 
       if (tid && (!matched.threadId || !matched.messageId)) {
         matched.threadId = matched.threadId || tid;
@@ -536,12 +578,20 @@
         else return;
       }
 
-      var cell = row.querySelector('.yX, .xY.a4W');
+      var cell = row.querySelector('.yX, .xY.a4W, .xY, td.yX');
+      if (!cell) {
+        // Layout changed: fall back to the subject cell so the tick still shows.
+        var subjEl = row.querySelector('.y6, .bog');
+        cell = subjEl ? subjEl.parentNode : null;
+        if (cell) cell.style.display = 'inline-flex';
+      }
       if (!cell) return;
       cell.style.position = 'relative';
       cell.style.paddingLeft = '22px';
       cell.insertBefore(createBadge(matched), cell.firstChild);
     });
+    lastScan.badges = document.querySelectorAll('.smt-check').length;
+    lastScan.at = Date.now();
     if (dirty) saveDB(db);
   }
 
@@ -554,7 +604,19 @@
   scanRows();
 
   try {
-    chrome.runtime.onMessage.addListener(function (msg) {
+    chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
+      if (msg && msg.type === 'SMT_DIAG') {
+        sendResponse({
+          loggedIn: isLoggedIn(),
+          db: loadDB().length,
+          since: getSince(),
+          rows: lastScan.rows,
+          matched: lastScan.matched,
+          badges: document.querySelectorAll('.smt-check').length,
+          scanAgeS: lastScan.at ? Math.round((Date.now() - lastScan.at) / 1000) : null,
+          orphan: !(chrome.runtime && chrome.runtime.id)
+        });
+      }
       if (msg && msg.type === 'SMT_CLEAR_CACHE') {
         try {
           Object.keys(localStorage).forEach(function (k) { if (k.indexOf('smtTracked_') === 0) localStorage.removeItem(k); });

@@ -29,11 +29,11 @@
   }
 
   // Keep the PocketBase session alive: refresh the token every few days.
-  function refreshAuth() {
+  function refreshAuth(force) {
     getAuth(function (token, user) {
       if (!token) return;
       chrome.storage.local.get({ pbRefreshedAt: 0 }, function (d) {
-        if (Date.now() - (d.pbRefreshedAt || 0) < 3 * 24 * 3600 * 1000) return;
+        if (!force && Date.now() - (d.pbRefreshedAt || 0) < 3 * 24 * 3600 * 1000) return;
         fetch(PB_BASE + '/api/collections/users/auth-refresh', {
           method: 'POST',
           headers: { 'Authorization': token }
@@ -245,6 +245,12 @@
     }
     if (msg && msg.type === 'SMT_GET_UID') {
       getUid(function (uid) { sendResponse({ uid: uid }); });
+      return true;
+    }
+    if (msg && msg.type === 'SMT_REFRESH_AUTH') {
+      // API said 401: the token expired, renew it now.
+      refreshAuth(true);
+      sendResponse({ ok: true });
       return true;
     }
   });

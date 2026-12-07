@@ -203,6 +203,20 @@
     });
   });
 
+  // Diagnostics: ask the Gmail tab's content script what it currently sees.
+  function loadDiag() {
+    var el = $('diagMsg');
+    if (!el) return;
+    chrome.tabs.query({ url: 'https://mail.google.com/*' }, function (tabs) {
+      if (!tabs || !tabs.length) { el.textContent = 'Gmail tab: none open'; return; }
+      chrome.tabs.sendMessage(tabs[0].id, { type: 'SMT_DIAG' }, function (res) {
+        if (chrome.runtime.lastError || !res) { el.textContent = 'Gmail tab: not responding - refresh Gmail once'; return; }
+        el.textContent = 'Gmail tab: db ' + res.db + ' · rows ' + res.rows + ' · matched ' + res.matched + ' · badges ' + res.badges + (res.loggedIn ? '' : ' · NOT LOGGED IN');
+      });
+    });
+  }
+  loadDiag();
+
   chrome.storage.onChanged.addListener(function (changes, area) {
     if (area !== 'local') return;
     if (changes.pbToken || changes.pbUser) {
